@@ -123,7 +123,10 @@ class OSCARClient:
 
         LOGGER.info('Searching for stations')
 
+        all_stations = []
+        page = 1
         params = {}
+        stop_station_search = False
 
         if wigos_id is not None:
             LOGGER.debug(f'WIGOS ID: {wigos_id}')
@@ -142,13 +145,26 @@ class OSCARClient:
                 LOGGER.debug(f'Station type: {station_type}')
                 params['facilityType'] = station_type
 
-        response = requests.get(request, headers=self.headers, params=params)
-        LOGGER.debug(f'Request: {response.url}')
-        LOGGER.debug(f'Response: {response.status_code}')
+        while not stop_station_search:
+            LOGGER.debug(f'Querying page: {page}')
+            params['page'] = page
+            response = requests.get(
+                request, headers=self.headers, params=params)
+            LOGGER.debug(f'Request: {response.url}')
+            LOGGER.debug(f'Response: {response.status_code}')
 
-        response.raise_for_status()
+            response.raise_for_status()
 
-        return response.json()
+            response = response.json()
+
+            all_stations.extend(response.get('stationSearchResults', []))
+
+            if response.get('pageNumber') == response.get('pageCount'):
+                stop_station_search = True
+            else:
+                page += 1
+
+        return all_stations
 
     def get_contact(self, country: str, surname: str,
                     organization: str) -> list:
@@ -209,12 +225,12 @@ class OSCARClient:
         else:
             LOGGER.debug(f'Searching stations for WIGOS ID: {identifier}')
             response = self.get_stations(wigos_id=identifier)
-            if not response or response['totalCount'] == 0:
+            if not response:
                 msg = f'Station {identifier} not found'
                 LOGGER.debug(msg)
                 raise RuntimeError(msg)
 
-            identifier = str(response['stationSearchResults'][0]['id'])
+            identifier = str(response[0]['id'])
 
             LOGGER.debug(f'Fetching station report {identifier}')
             request = f'{self.api_url}/stations/station/{identifier}/stationReport'  # noqa
