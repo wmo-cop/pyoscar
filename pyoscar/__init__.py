@@ -378,19 +378,24 @@ class OSCARClient:
             element = f'{{{oai_ns}}}ListRecords/{{{oai_ns}}}resumptionToken'
             rt = xml.find(element)
 
-            if rt is not None:
-                LOGGER.debug(f'resumption token: {rt.text}')
-                resumption_token = rt.text
+            if rt is not None and rt.text is not None and rt.text.strip():
+                resumption_token = rt.text.strip()
+                LOGGER.debug(f'resumption token: {resumption_token}')
             else:
                 LOGGER.debug('stopping harvesting')
                 stop_harvest = True
 
-            records = f'{{{oai_ns}}}ListRecords/{{{oai_ns}}}record/{{{oai_ns}}}metadata/{{{wmdr_ns}}}WIGOSMetadataRecord'  # noqa
+            records = []
 
-            identifiers = f'{{{oai_ns}}}ListRecords/{{{oai_ns}}}record/{{{oai_ns}}}header/{{{oai_ns}}}identifier'  # noqa
+            for record in xml.findall(f'{{{oai_ns}}}ListRecords/{{{oai_ns}}}record'):  # noqa
+                status = record.find(f'{{{oai_ns}}}header').attrib.get('status', 'valid')  # noqa
+                if status == 'valid':
+                    records.append((
+                        record.find(f'{{{oai_ns}}}header/{{{oai_ns}}}identifier').text,  # noqa
+                        record.find(f'{{{oai_ns}}}metadata/{{{wmdr_ns}}}WIGOSMetadataRecord')  # noqa
+                    ))
 
-            yield zip([i.text for i in xml.findall(identifiers)],
-                      xml.findall(records))
+            yield iter(records)
 
     def upload(self, xml_data: str, only_use_gml_ids: bool = True) -> dict:
         """
