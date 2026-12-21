@@ -367,7 +367,7 @@ class OSCARClient:
                 request = f'{request}&metadataPrefix=wmdr'
 
                 if date_from is not None:
-                    request = f"{request}&{date_from.strftime('%Y-%m-%d')}"
+                    request = f"{request}&from={date_from.strftime('%Y-%m-%d')}"  # noqa
 
             response = requests.get(request, headers=self.headers)
             LOGGER.debug(f'Request: {response.url}')
