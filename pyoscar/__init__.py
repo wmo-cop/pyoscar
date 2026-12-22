@@ -149,7 +149,8 @@ class OSCARClient:
             LOGGER.debug(f'Querying page: {page}')
             params['page'] = page
             response = requests.get(
-                request, headers=self.headers, params=params)
+                request, headers=self.headers, params=params,
+                timeout=self.timeout)
             LOGGER.debug(f'Request: {response.url}')
             LOGGER.debug(f'Response: {response.status_code}')
 
@@ -184,7 +185,8 @@ class OSCARClient:
         LOGGER.debug('Fetching all contacts')
 
         request = f'{self.api_url}/contacts'
-        response = requests.get(request, headers=self.headers)
+        response = requests.get(
+            request, headers=self.headers, timeout=self.timeout)
         LOGGER.debug(f'Request: {response.url}')
         LOGGER.debug(f'Response: {response.status_code}')
 
@@ -199,7 +201,8 @@ class OSCARClient:
         for id_ in ids:
             LOGGER.debug(f'Fetching contact {id_}')
             request = f'{self.api_url}/contacts/contact/{id_}'
-            response = requests.get(request, headers=self.headers)
+            response = requests.get(
+                request, headers=self.headers, timeout=self.timeout)
             LOGGER.debug(f'Request: {response.url}')
             LOGGER.debug(f'Response: {response.status_code}')
             matches.append(response.json())
@@ -235,7 +238,8 @@ class OSCARClient:
             LOGGER.debug(f'Fetching station report {identifier}')
             request = f'{self.api_url}/stations/station/{identifier}/stationReport'  # noqa
 
-        response = requests.get(request, headers=self.headers)
+        response = requests.get(
+            request, headers=self.headers, timeout=self.timeout)
         LOGGER.debug(f'Request: {response.url}')
         LOGGER.debug(f'Response: {response.status_code}')
 
@@ -244,7 +248,8 @@ class OSCARClient:
             # Try REST API, note this is much slower
             LOGGER.warning(f'Falling back to {self.api_url} for {identifier}')
             request = f'{self.api_url}/wmd/download/{identifier}'
-            response = requests.get(request, headers=self.headers)
+            response = requests.get(
+                request, headers=self.headers, timeout=self.timeout)
             if response.status_code == 404:
                 return {}
 
@@ -385,14 +390,24 @@ class OSCARClient:
                 if date_from is not None:
                     request = f"{request}&from={date_from.strftime('%Y-%m-%d')}"  # noqa
 
-            response = requests.get(request, headers=self.headers)
+            response = requests.get(
+                request, headers=self.headers, timeout=self.timeout)
             LOGGER.debug(f'Request: {response.url}')
             LOGGER.debug(f'Response: {response.status_code}')
 
             xml = etree.fromstring(response.content)
             LOGGER.debug(f'Raw XML response:\n{response.text}')
-            element = f'{{{oai_ns}}}ListRecords/{{{oai_ns}}}resumptionToken'
-            rt = xml.find(element)
+
+            error_element = f'{{{oai_ns}}}error'
+            error = xml.find(error_element)
+
+            if error is not None:
+                msg = error.attrib.get('code')
+                LOGGER.error(msg)
+                raise RuntimeError(msg)
+
+            rt_element = f'{{{oai_ns}}}ListRecords/{{{oai_ns}}}resumptionToken'
+            rt = xml.find(rt_element)
 
             if rt is not None and rt.text is not None and rt.text.strip():
                 resumption_token = rt.text.strip()
@@ -406,10 +421,16 @@ class OSCARClient:
             for record in xml.findall(f'{{{oai_ns}}}ListRecords/{{{oai_ns}}}record'):  # noqa
                 status = record.find(f'{{{oai_ns}}}header').attrib.get('status', 'valid')  # noqa
                 if status == 'valid':
-                    records.append((
-                        record.find(f'{{{oai_ns}}}header/{{{oai_ns}}}identifier').text,  # noqa
-                        record.find(f'{{{oai_ns}}}metadata/{{{wmdr_ns}}}WIGOSMetadataRecord')  # noqa
-                    ))
+                    wmdr = record.find(f'{{{oai_ns}}}metadata/{{{wmdr_ns}}}WIGOSMetadataRecord')  # noqa
+                    if wmdr is None:
+                        LOGGER.debug('no WMDR found')
+                    else:
+                        records.append((
+                            record.find(f'{{{oai_ns}}}header/{{{oai_ns}}}identifier').text,  # noqa
+                            wmdr
+                        ))
+                if status == 'deleted':
+                    LOGGER.debug('deleted record; skipping')
 
             yield iter(records)
 
@@ -435,7 +456,7 @@ class OSCARClient:
         url = f'{self.api_url}/wmd/upload'
 
         response = requests.post(url, headers=self.headers, data=xml_data,
-                                 params=params)
+                                 params=params, timeout=self.timeout)
 
         if response.status_code != requests.codes.ok:
             LOGGER.debug(response.status_code)
